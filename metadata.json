@@ -1,0 +1,6 @@
+{
+  "name": "حركة — Haraka 2D Studio",
+  "description": "استوديو احترافي للرسم والتحريك ثنائي الأبعاد مستوحى من Procreate Dreams مع محرك فرش يدعم ضغط القلم، طبقات غير محدودة، Timeline متعدد المسارات، Keyframes ومنحنيات Bezier، هيكل عظمي وIK، وتصدير MP4/GIF/PNG.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
