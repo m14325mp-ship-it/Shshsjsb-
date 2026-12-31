@@ -46,6 +46,11 @@ import {
   EASING_PRESETS,
   evaluateTrackTransform,
   moveCelFrame,
+  moveCelToFrame,
+  moveKeyframesAtFrame,
+  reorderArrayItem,
+  resizeCelFrame,
+  splitCelAtFrame,
   TRACK_COLORS,
   upsertKeyframe,
 } from './engines/animationEngine';
@@ -232,12 +237,14 @@ export default function App() {
   }, [project]);
 
   // Playback loop honoring exact project FPS
+  const projectFps = project?.fps ?? 12;
+  const projectTotalFrames = project?.totalFrames ?? 48;
   useEffect(() => {
-    if (!isPlaying || !project) return;
-    const intervalMs = Math.max(16, Math.round(1000 / Math.max(1, project.fps)));
+    if (!isPlaying) return;
+    const intervalMs = Math.max(16, Math.round(1000 / Math.max(1, projectFps)));
     const timer = window.setInterval(() => {
       setCurrentFrame((prev) => {
-        if (prev + 1 >= project.totalFrames) {
+        if (prev + 1 >= projectTotalFrames) {
           if (isLooping) return 0;
           setIsPlaying(false);
           return prev;
@@ -246,7 +253,7 @@ export default function App() {
       });
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [isPlaying, isLooping, project]);
+  }, [isPlaying, isLooping, projectFps, projectTotalFrames]);
 
   // Keyboard Shortcuts
   useEffect(() => {
@@ -954,6 +961,54 @@ export default function App() {
             : p
         )
       }
+      onMoveFrameTo={(tid, celId, targetFrame) =>
+        setProject((p) =>
+          p
+            ? {
+                ...p,
+                tracks: p.tracks.map((tr) =>
+                  tr.id === tid ? moveCelToFrame(tr, celId, targetFrame, p.totalFrames) : tr
+                ),
+              }
+            : p
+        )
+      }
+      onResizeFrame={(tid, celId, newStart, newDur) =>
+        setProject((p) =>
+          p
+            ? {
+                ...p,
+                tracks: p.tracks.map((tr) =>
+                  tr.id === tid ? resizeCelFrame(tr, celId, newStart, newDur, p.totalFrames) : tr
+                ),
+              }
+            : p
+        )
+      }
+      onSplitFrame={(tid, celId, atFrame) =>
+        setProject((p) =>
+          p
+            ? {
+                ...p,
+                tracks: p.tracks.map((tr) =>
+                  tr.id === tid ? splitCelAtFrame(tr, celId, atFrame) : tr
+                ),
+              }
+            : p
+        )
+      }
+      onMoveKeyframesAt={(tid, fromFrame, toFrame) =>
+        setProject((p) =>
+          p
+            ? {
+                ...p,
+                tracks: p.tracks.map((tr) =>
+                  tr.id === tid ? moveKeyframesAtFrame(tr, fromFrame, toFrame, p.totalFrames) : tr
+                ),
+              }
+            : p
+        )
+      }
       onAddMarker={(frame, label) =>
         setProject((p) =>
           p
@@ -1376,12 +1431,26 @@ export default function App() {
             layers={project.layers}
             tracks={project.tracks}
             activeLayerId={activeLayerId}
-            onSelectLayer={setActiveLayerId}
+            onSelectLayer={(id) => {
+              setActiveLayerId(id);
+              // True sync: jump active track & playhead to the synced cel frame
+              const layer = project.layers.find((l) => l.id === id);
+              if (layer) {
+                setActiveTrackId(layer.trackId);
+                const tr = project.tracks.find((x) => x.id === layer.trackId);
+                const cel = tr?.frames.find((c) => c.layerId === id);
+                if (cel) setCurrentFrame(cel.startFrame);
+              }
+            }}
             onAddLayer={handleAddLayer}
             onDeleteLayer={handleDeleteLayer}
             onDuplicateLayer={handleDuplicateLayer}
             onMergeDown={handleMergeDown}
-            onReorderLayer={handleReorderLayer}
+            onMoveLayerIndex={(fromIdx, toIdx) =>
+              setProject((p) =>
+                p ? { ...p, layers: reorderArrayItem(p.layers, fromIdx, toIdx) } : p
+              )
+            }
             onToggleVisibility={(id) =>
               setProject((p) =>
                 p

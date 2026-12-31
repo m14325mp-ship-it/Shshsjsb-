@@ -177,3 +177,44 @@ test('Layout Engine: reorder, group, ungroup, and empty slots', () => {
   const withEmpty = addEmptyToolSlot(ungrouped);
   assert.equal(withEmpty[withEmpty.length - 1].kind, 'empty');
 });
+
+test('Additive Engine Helpers: resize/move/split cel, retime keyframes, reorder layers, stroke smoothing', async () => {
+  const {
+    moveCelToFrame,
+    moveKeyframesAtFrame,
+    reorderArrayItem,
+    resizeCelFrame,
+    splitCelAtFrame,
+  } = await import('../animationEngine.ts');
+  const { applyPressureCurve, smoothStrokePoint } = await import('../drawingEngine.ts');
+
+  let track = makeTrack(); // frame c1: start=0, dur=6
+  track = moveCelToFrame(track, 'c1', 4, 48);
+  assert.equal(track.frames[0].startFrame, 4);
+
+  track = resizeCelFrame(track, 'c1', 2, 10, 48);
+  assert.equal(track.frames[0].startFrame, 2);
+  assert.equal(track.frames[0].duration, 10);
+
+  track = splitCelAtFrame(track, 'c1', 7);
+  assert.equal(track.frames.length, 2);
+  assert.equal(track.frames[0].duration, 5);
+  assert.equal(track.frames[1].startFrame, 7);
+  assert.equal(track.frames[1].duration, 5);
+
+  track = upsertKeyframe(track, 2, 'x', 10);
+  track = moveKeyframesAtFrame(track, 2, 9, 48);
+  assert.equal(track.keyframes[0].frame, 9);
+
+  const arr = reorderArrayItem(['a', 'b', 'c'], 0, 2);
+  assert.deepEqual(arr, ['b', 'c', 'a']);
+
+  const smoothed = smoothStrokePoint(
+    { x: 0, y: 0, pressure: 0.2, time: 0 },
+    { x: 10, y: 20, pressure: 1, time: 16 },
+    0.5
+  );
+  assert.equal(smoothed.x, 5);
+  assert.equal(smoothed.y, 10);
+  assert.ok(applyPressureCurve(0.5, 0.85) > 0.5);
+});

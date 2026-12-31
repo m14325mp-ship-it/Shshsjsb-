@@ -3,9 +3,8 @@ import {
   ArrowDown,
   ArrowUp,
   FolderPlus,
-  Layers,
+  GripVertical,
   LayoutTemplate,
-  Plus,
   RotateCcw,
   Save,
   SquareDashed,
@@ -47,6 +46,8 @@ export const LayoutEditorModal: React.FC<LayoutEditorModalProps> = ({
   const t = getDict(lang);
   const [presetName, setPresetName] = useState('');
   const [selectedForGroup, setSelectedForGroup] = useState<number[]>([]);
+  const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
   const update = (next: LayoutPreset) => onApplyLayout(next);
 
@@ -79,7 +80,7 @@ export const LayoutEditorModal: React.FC<LayoutEditorModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/72 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
@@ -105,7 +106,7 @@ export const LayoutEditorModal: React.FC<LayoutEditorModalProps> = ({
             {t.layoutRuleNote}
           </p>
 
-          {/* Timeline Position & Side Panel Order */}
+          {/* Timeline Position (Top / Bottom ONLY) & Panel Visibility */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="bg-[#1d1d24] rounded-xl p-3.5 border border-white/6 flex flex-col gap-2.5">
               <span className="text-xs font-semibold text-white">{t.timelinePosition}</span>
@@ -152,7 +153,7 @@ export const LayoutEditorModal: React.FC<LayoutEditorModalProps> = ({
             </div>
           </div>
 
-          {/* Tool Slots Reorder / Grouping / Empty Slots */}
+          {/* Drag-and-Drop Tool Slots Reorder / Grouping / Empty Slots */}
           <div className="bg-[#1d1d24] rounded-xl p-3.5 border border-white/6 flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-white">{t.toolSlots}</span>
@@ -180,11 +181,35 @@ export const LayoutEditorModal: React.FC<LayoutEditorModalProps> = ({
             <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
               {layout.toolSlots.map((slot, idx) => {
                 const picked = selectedForGroup.includes(idx);
+                const isDropTarget = dragOverIdx === idx && dragFromIdx !== null && dragFromIdx !== idx;
                 return (
                   <div
                     key={slot.id}
+                    draggable
+                    onDragStart={() => setDragFromIdx(idx)}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverIdx !== idx) setDragOverIdx(idx);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverIdx === idx) setDragOverIdx(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragFromIdx !== null && dragFromIdx !== idx) {
+                        update({ ...layout, toolSlots: reorderToolSlots(layout.toolSlots, dragFromIdx, idx) });
+                      }
+                      setDragFromIdx(null);
+                      setDragOverIdx(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragFromIdx(null);
+                      setDragOverIdx(null);
+                    }}
                     className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs transition-colors ${
-                      picked
+                      isDropTarget
+                        ? 'border-t-2 border-t-[#ff2d6b] bg-white/10 border-white/10'
+                        : picked
                         ? 'bg-[#ff2d6b]/20 border-[#ff2d6b]'
                         : 'bg-[#121216] border-white/6'
                     }`}
@@ -193,7 +218,7 @@ export const LayoutEditorModal: React.FC<LayoutEditorModalProps> = ({
                       onClick={() => slot.kind !== 'empty' && toggleGroupPick(idx)}
                       className="flex items-center gap-2 text-start flex-1 min-w-0"
                     >
-                      <Layers className="w-3.5 h-3.5 text-white/45 shrink-0" />
+                      <GripVertical className="w-3.5 h-3.5 text-white/35 cursor-grab shrink-0" />
                       <span className="truncate text-white/90">{renderSlotLabel(slot)}</span>
                     </button>
                     <div className="flex items-center gap-1 shrink-0">
@@ -270,7 +295,11 @@ export const LayoutEditorModal: React.FC<LayoutEditorModalProps> = ({
               {savedLayouts.map((preset) => (
                 <div
                   key={preset.id}
-                  className="flex items-center gap-1 bg-[#121216] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs"
+                  className={`flex items-center gap-1 border rounded-lg px-2.5 py-1.5 text-xs ${
+                    preset.id === layout.id
+                      ? 'bg-[#ff2d6b]/20 border-[#ff2d6b]'
+                      : 'bg-[#121216] border-white/10'
+                  }`}
                 >
                   <button
                     onClick={() => onApplyLayout(preset)}

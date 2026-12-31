@@ -270,3 +270,113 @@ export function evaluateCameraAtFrame(
 export function buildMotionPathFromPoints(pts: MotionPathPoint[]): MotionPathPoint[] {
   return [...pts].sort((a, b) => a.frame - b.frame);
 }
+
+/**
+ * Resizes a cel frame duration (trimming or extending) while clamping to at least 1 frame.
+ */
+export function resizeCelFrame(
+  track: TimelineTrack,
+  celId: string,
+  newStartFrame: number,
+  newDuration: number,
+  maxTotalFrames = 600
+): TimelineTrack {
+  const safeStart = Math.max(0, Math.min(maxTotalFrames - 1, Math.round(newStartFrame)));
+  const safeDur = Math.max(1, Math.min(maxTotalFrames - safeStart, Math.round(newDuration)));
+  return {
+    ...track,
+    frames: track.frames
+      .map((cel) =>
+        cel.id === celId
+          ? { ...cel, startFrame: safeStart, duration: safeDur }
+          : cel
+      )
+      .sort((a, b) => a.startFrame - b.startFrame),
+  };
+}
+
+/**
+ * Moves a cel frame directly to an absolute startFrame (used by timeline drag-and-drop).
+ */
+export function moveCelToFrame(
+  track: TimelineTrack,
+  celId: string,
+  targetFrame: number,
+  maxTotalFrames = 600
+): TimelineTrack {
+  const target = track.frames.find((c) => c.id === celId);
+  if (!target) return track;
+  const clampedStart = Math.max(0, Math.min(maxTotalFrames - target.duration, Math.round(targetFrame)));
+  return {
+    ...track,
+    frames: track.frames
+      .map((cel) => (cel.id === celId ? { ...cel, startFrame: clampedStart } : cel))
+      .sort((a, b) => a.startFrame - b.startFrame),
+  };
+}
+
+/**
+ * Splits a cel frame into two adjacent cels at the specified playhead frame.
+ */
+export function splitCelAtFrame(
+  track: TimelineTrack,
+  celId: string,
+  splitFrame: number
+): TimelineTrack {
+  const cel = track.frames.find((c) => c.id === celId);
+  if (!cel) return track;
+  const cut = Math.round(splitFrame);
+  if (cut <= cel.startFrame || cut >= cel.startFrame + cel.duration) return track;
+
+  const firstDur = cut - cel.startFrame;
+  const secondDur = cel.startFrame + cel.duration - cut;
+  const nextFrames = track.frames.flatMap((item) => {
+    if (item.id !== celId) return [item];
+    return [
+      { ...item, duration: firstDur },
+      { ...item, id: createId('cel'), startFrame: cut, duration: secondDur },
+    ];
+  });
+  return { ...track, frames: nextFrames.sort((a, b) => a.startFrame - b.startFrame) };
+}
+
+/**
+ * Retimes all keyframes sitting on `fromFrame` to `toFrame` on a track.
+ */
+export function moveKeyframesAtFrame(
+  track: TimelineTrack,
+  fromFrame: number,
+  toFrame: number,
+  maxTotalFrames = 600
+): TimelineTrack {
+  const safeTo = Math.max(0, Math.min(maxTotalFrames - 1, Math.round(toFrame)));
+  if (safeTo === fromFrame) return track;
+  const occupied = new Set(
+    track.keyframes.filter((k) => k.frame === safeTo).map((k) => k.property)
+  );
+  const nextKfs = track.keyframes
+    .filter((k) => !(k.frame === fromFrame && occupied.has(k.property)))
+    .map((k) => (k.frame === fromFrame ? { ...k, frame: safeTo } : k))
+    .sort((a, b) => a.frame - b.frame);
+  return { ...track, keyframes: nextKfs };
+}
+
+/**
+ * Moves a layer inside an array from `fromIndex` to `toIndex`.
+ */
+export function reorderArrayItem<T>(items: T[], fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= items.length ||
+    toIndex >= items.length
+  ) {
+    return items;
+  }
+  const next = [...items];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+

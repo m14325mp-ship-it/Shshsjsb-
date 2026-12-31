@@ -20,13 +20,14 @@ import {
   Play,
   Plus,
   Repeat,
+  Scissors,
   SkipBack,
   Sparkles,
   Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { Language, StudioProject, TimelineTrack, TrackType } from '../types/studio';
+import type { Language, StudioProject, TrackType } from '../types/studio';
 import { formatTimecode } from '../engines/animationEngine';
 import { getDict } from '../engines/i18n';
 
@@ -55,6 +56,10 @@ interface TimelinePanelProps {
   onDuplicateFrame: (trackId: string, celId: string) => void;
   onDeleteFrame: (trackId: string, celId: string) => void;
   onMoveFrame: (trackId: string, celId: string, delta: number) => void;
+  onMoveFrameTo: (trackId: string, celId: string, targetFrame: number) => void;
+  onResizeFrame: (trackId: string, celId: string, newStart: number, newDuration: number) => void;
+  onSplitFrame: (trackId: string, celId: string, atFrame: number) => void;
+  onMoveKeyframesAt: (trackId: string, fromFrame: number, toFrame: number) => void;
   onAddMarker: (frame: number, label: string) => void;
   onDeleteMarker: (markerId: string) => void;
   onToggleCurveEditor: () => void;
@@ -64,7 +69,7 @@ interface TimelinePanelProps {
 }
 
 const FRAME_WIDTH = 24;
-const HEADER_WIDTH = 166;
+const HEADER_WIDTH = 160;
 
 const TRACK_ICONS: Record<TrackType, React.ComponentType<{ className?: string }>> = {
   drawing: Paintbrush,
@@ -99,6 +104,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onDuplicateFrame,
   onDeleteFrame,
   onMoveFrame,
+  onMoveFrameTo,
+  onResizeFrame,
+  onSplitFrame,
+  onMoveKeyframesAt,
   onAddMarker,
   onDeleteMarker,
   onToggleCurveEditor,
@@ -109,8 +118,24 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const t = getDict(lang);
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [selectedCelId, setSelectedCelId] = useState<string | null>(null);
+  const [panelHeight, setPanelHeight] = useState(244);
+
   const rulerRef = useRef<HTMLDivElement>(null);
   const scrubbingRef = useRef(false);
+  const resizeHeightRef = useRef<{ startY: number; startH: number } | null>(null);
+
+  // Drag state for direct cel move / trim / keyframe retiming on the timeline
+  const dragActionRef = useRef<
+    | {
+        kind: 'cel-move' | 'cel-trim-start' | 'cel-trim-end' | 'kf-move';
+        trackId: string;
+        celId?: string;
+        origStart: number;
+        origDuration: number;
+        startX: number;
+      }
+    | null
+  >(null);
 
   const totalWidth = project.totalFrames * FRAME_WIDTH;
 
@@ -122,49 +147,89 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     onSeekFrame(frame);
   };
 
-  const handleMarkerClick = () => {
-    const existing = project.markers.find((m) => m.frame === currentFrame);
-    if (existing) {
-      onDeleteMarker(existing.id);
-    } else {
-      onAddMarker(currentFrame, `M${project.markers.length + 1}`);
+  const handleTimelinePointerMove = (e: React.PointerEvent) => {
+    if (resizeHeightRef.current) {
+      const dy = resizeHeightRef.current.startY - e.clientY;
+      setPanelHeight(Math.max(170, Math.min(440, resizeHeightRef.current.startH + dy)));
+      return;
     }
+    const act = dragActionRef.current;
+    if (!act) return;
+    const df = Math.round((e.clientX - act.startX) / FRAME_WIDTH);
+    if (act.kind === 'cel-move' && act.celId) {
+      onMoveFrameTo(act.trackId, act.celId, act.origStart + df);
+    } else if (act.kind === 'cel-trim-end' && act.celId) {
+      onResizeFrame(act.trackId, act.celId, act.origStart, Math.max(1, act.origDuration + df));
+    } else if (act.kind === 'cel-trim-start' && act.celId) {
+      const maxShift = act.origDuration - 1;
+      const shift = Math.max(-act.origStart, Math.min(maxShift, df));
+      onResizeFrame(act.trackId, act.celId, act.origStart + shift, act.origDuration - shift);
+    } else if (act.kind === 'kf-move') {
+      const target = Math.max(0, Math.min(project.totalFrames - 1, act.origStart + df));
+      if (target !== act.origStart) {
+        onMoveKeyframesAt(act.trackId, act.origStart, target);
+        act.origStart = target;
+        act.startX = e.clientX;
+      }
+    }
+  };
+
+  const handleTimelinePointerUp = () => {
+    resizeHeightRef.current = null;
+    dragActionRef.current = null;
   };
 
   const activeTrack = project.tracks.find((tr) => tr.id === activeTrackId);
 
   return (
-    <section className="w-full h-[215px] sm:h-[238px] bg-[#111114] border-t border-white/10 flex flex-col shrink-0 z-20 select-none">
-      {/* Transport Bar (Procreate Dreams inspired) */}
-      <div className="h-11 px-3 border-b border-white/8 bg-[#151519] flex items-center justify-between gap-2 overflow-x-auto">
+    <section
+      className="w-full bg-[#0f0f12] border-t border-white/10 flex flex-col shrink-0 z-20 select-none"
+      style={{ height: panelHeight }}
+      onPointerMove={handleTimelinePointerMove}
+      onPointerUp={handleTimelinePointerUp}
+      onPointerLeave={handleTimelinePointerUp}
+    >
+      {/* Procreate Dreams Top Grab Handle Bar (drag vertically to resize Timeline height) */}
+      <div
+        className="h-3 w-full flex items-center justify-center cursor-ns-resize bg-[#141418] hover:bg-[#19191f] transition-colors touch-none-canvas shrink-0"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          resizeHeightRef.current = { startY: e.clientY, startH: panelHeight };
+        }}
+      >
+        <div className="w-10 h-1 rounded-full bg-white/22" />
+      </div>
+
+      {/* Transport Bar */}
+      <div className="h-10 px-3 border-b border-white/8 bg-[#141418] flex items-center justify-between gap-2 overflow-x-auto shrink-0">
         {/* Left: Project Name & Timecode */}
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="text-xs font-semibold text-white truncate max-w-[140px]">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <span className="text-xs font-semibold text-white truncate max-w-[130px]">
             {project.name}
           </span>
           <span
             dir="ltr"
-            className="text-xs font-mono tabular-nums text-white/70 bg-[#0d0d10] px-2 py-0.5 rounded-md border border-white/8"
+            className="text-[11px] font-mono tabular-nums text-white/75 bg-[#0a0a0d] px-2 py-0.5 rounded-md border border-white/8"
           >
             {formatTimecode(currentFrame, project.fps)}
           </span>
-          <span className="hidden md:inline text-[11px] font-mono tabular-nums text-white/45">
+          <span className="hidden md:inline text-[11px] font-mono tabular-nums text-white/40">
             {currentFrame + 1}/{project.totalFrames}
           </span>
         </div>
 
-        {/* Center: Playback & Recording Controls */}
+        {/* Center: Playback Controls */}
         <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={onStopRewind}
-            className="w-9 h-9 rounded-lg text-white/75 hover:text-white hover:bg-white/10 flex items-center justify-center"
+            className="w-8 h-8 rounded-lg text-white/70 hover:text-white hover:bg-white/10 flex items-center justify-center"
             title={t.stop}
           >
             <SkipBack className="w-4 h-4" />
           </button>
           <button
             onClick={onTogglePlay}
-            className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
               isPlaying ? 'bg-[#ff2d6b] text-white' : 'bg-white/12 text-white hover:bg-white/20'
             }`}
             title={isPlaying ? t.pause : t.play}
@@ -192,7 +257,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             {isRecordingAudio ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
           </button>
           <button
-            onClick={handleMarkerClick}
+            onClick={() => {
+              const existing = project.markers.find((m) => m.frame === currentFrame);
+              if (existing) onDeleteMarker(existing.id);
+              else onAddMarker(currentFrame, `M${project.markers.length + 1}`);
+            }}
             className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
               project.markers.some((m) => m.frame === currentFrame)
                 ? 'text-amber-400 bg-amber-400/15'
@@ -206,8 +275,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
         {/* Right: FPS, Duration, Onion, Curve, Flipbook, Add Track */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="hidden sm:flex items-center gap-1 bg-[#0e0e12] px-2 py-1 rounded-lg border border-white/8 text-[11px]">
-            <span className="text-white/45">{t.fps}</span>
+          <div className="hidden sm:flex items-center gap-1 bg-[#0b0b0e] px-2 py-0.5 rounded-lg border border-white/8 text-[11px]">
+            <span className="text-white/40">{t.fps}</span>
             <select
               value={project.fps}
               onChange={(e) => onChangeFps(Number(e.target.value))}
@@ -221,8 +290,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             </select>
           </div>
 
-          <div className="hidden lg:flex items-center gap-1 bg-[#0e0e12] px-2 py-1 rounded-lg border border-white/8 text-[11px]">
-            <span className="text-white/45">{t.frames}</span>
+          <div className="hidden lg:flex items-center gap-1 bg-[#0b0b0e] px-2 py-0.5 rounded-lg border border-white/8 text-[11px]">
+            <span className="text-white/40">{t.frames}</span>
             <input
               type="number"
               min={12}
@@ -235,14 +304,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
           <button
             onClick={onToggleOnionSkin}
-            className={`h-8 px-2 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
               project.onionSkin.enabled
                 ? 'bg-[#ff2d6b]/20 text-[#ff6a96]'
                 : 'text-white/65 hover:text-white hover:bg-white/10'
             }`}
             title={t.onionSkin}
           >
-            <span className="w-3.5 h-3.5 rounded-full border-2 border-current inline-block opacity-80" />
+            <span className="w-3.5 h-3.5 rounded-full border-2 border-current inline-block opacity-85" />
           </button>
 
           <button
@@ -301,10 +370,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         </div>
       </div>
 
-      {/* Selected Cel Mini Toolbar */}
+      {/* Selected Cel Actions Strip */}
       {activeTrack && (activeTrack.type === 'drawing' || activeTrack.type === 'animation') && (
-        <div className="h-7 px-3 bg-[#121216] border-b border-white/6 flex items-center justify-between text-[11px]">
-          <span className="text-white/55 truncate">
+        <div className="h-7 px-3 bg-[#121216] border-b border-white/6 flex items-center justify-between text-[11px] shrink-0">
+          <span className="text-white/50 truncate">
             {activeTrack.name} · {activeTrack.frames.length} {t.frames}
           </span>
           <div className="flex items-center gap-1">
@@ -317,6 +386,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             </button>
             {selectedCelId && (
               <>
+                <button
+                  onClick={() => onSplitFrame(activeTrack.id, selectedCelId, currentFrame)}
+                  className="p-0.5 rounded bg-white/8 hover:bg-white/15 text-white"
+                  title="Split"
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                </button>
                 <button
                   onClick={() => onMoveFrame(activeTrack.id, selectedCelId, -1)}
                   className="p-0.5 rounded bg-white/8 hover:bg-white/15 text-white"
@@ -354,14 +430,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         </div>
       )}
 
-      {/* Multi-Track Scrollable Timeline Body (always LTR time axis for standard editing precision) */}
+      {/* Multi-Track Filmstrip Body (always LTR time axis) */}
       <div dir="ltr" className="flex-1 overflow-auto relative flex">
-        {/* Track Headers Column */}
+        {/* Track Headers */}
         <div
-          className="sticky left-0 z-20 shrink-0 bg-[#141418] border-r border-white/10 flex flex-col"
+          className="sticky left-0 z-20 shrink-0 bg-[#121216] border-r border-white/10 flex flex-col"
           style={{ width: HEADER_WIDTH }}
         >
-          {/* Ruler corner */}
           <div className="h-6 border-b border-white/8 px-2.5 flex items-center text-[10px] font-mono text-white/40 shrink-0">
             {project.fps} FPS
           </div>
@@ -372,7 +447,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               <div
                 key={track.id}
                 onClick={() => onSelectTrack(track.id)}
-                className={`h-11 px-2 border-b border-white/6 flex items-center justify-between gap-1 cursor-pointer shrink-0 transition-colors ${
+                className={`h-12 px-2 border-b border-white/6 flex items-center justify-between gap-1 cursor-pointer shrink-0 transition-colors ${
                   active ? 'bg-white/10' : 'hover:bg-white/5'
                 }`}
               >
@@ -427,10 +502,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
         {/* Lanes & Ruler */}
         <div className="relative flex-1 min-w-0" style={{ width: totalWidth, minWidth: totalWidth }}>
-          {/* Interactive Ruler */}
           <div
             ref={rulerRef}
-            className="h-6 bg-[#131317] border-b border-white/8 relative cursor-ew-resize touch-none-canvas sticky top-0 z-10"
+            className="h-6 bg-[#111115] border-b border-white/8 relative cursor-ew-resize touch-none-canvas sticky top-0 z-10"
             onPointerDown={(e) => {
               scrubbingRef.current = true;
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -462,7 +536,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               );
             })}
 
-            {/* Markers */}
             {project.markers.map((mk) => (
               <div
                 key={mk.id}
@@ -476,49 +549,94 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             ))}
           </div>
 
-          {/* Track Lanes */}
           {project.tracks.map((track) => {
             const active = track.id === activeTrackId;
             return (
               <div
                 key={track.id}
                 onClick={() => onSelectTrack(track.id)}
-                className={`h-11 border-b border-white/6 relative transition-colors ${
-                  active ? 'bg-white/[0.04]' : ''
+                className={`h-12 border-b relative transition-colors ${
+                  active ? 'border-[#ff2d6b]/55 bg-[#ff2d6b]/[0.03]' : 'border-white/6'
                 }`}
               >
-                {/* Cel Frames */}
+                {/* Draggable & Trim-Resizable Filmstrip Cels */}
                 {track.frames.map((cel) => {
                   const isSel = selectedCelId === cel.id;
+                  const repeatCount = Math.max(1, Math.min(20, Math.floor(cel.duration / 2)));
                   return (
                     <div
                       key={cel.id}
-                      onClick={(e) => {
+                      onPointerDown={(e) => {
                         e.stopPropagation();
                         onSelectTrack(track.id);
                         setSelectedCelId(cel.id);
                         onSeekFrame(cel.startFrame);
+                        dragActionRef.current = {
+                          kind: 'cel-move',
+                          trackId: track.id,
+                          celId: cel.id,
+                          origStart: cel.startFrame,
+                          origDuration: cel.duration,
+                          startX: e.clientX,
+                        };
                       }}
-                      className={`absolute top-1 bottom-1 rounded-md overflow-hidden border transition-colors cursor-pointer flex items-center ${
-                        isSel
-                          ? 'border-[#ff2d6b] ring-1 ring-[#ff2d6b]'
-                          : 'border-white/15 hover:border-white/35'
+                      className={`absolute top-1 bottom-1 rounded-md overflow-hidden border transition-colors cursor-grab active:cursor-grabbing flex ${
+                        isSel || active
+                          ? 'border-[#ff2d6b] ring-1 ring-[#ff2d6b]/50'
+                          : 'border-white/15 hover:border-white/40'
                       }`}
                       style={{
                         left: cel.startFrame * FRAME_WIDTH + 1,
                         width: Math.max(FRAME_WIDTH - 2, cel.duration * FRAME_WIDTH - 2),
-                        backgroundColor: `${track.color}22`,
+                        backgroundColor: `${track.color}20`,
                       }}
                     >
+                      {/* Repeating filmstrip thumbnail strip */}
                       {cel.thumbnail && (
-                        <img
-                          src={cel.thumbnail}
-                          alt=""
-                          className="h-full w-full object-cover opacity-85 pointer-events-none"
-                        />
+                        <div className="flex w-full h-full pointer-events-none opacity-85">
+                          {Array.from({ length: repeatCount }).map((_, idx) => (
+                            <img
+                              key={idx}
+                              src={cel.thumbnail}
+                              alt=""
+                              className="h-full flex-1 min-w-0 object-cover border-r border-black/30 last:border-r-0"
+                            />
+                          ))}
+                        </div>
                       )}
+
+                      {/* Left Trim Handle */}
+                      <div
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          dragActionRef.current = {
+                            kind: 'cel-trim-start',
+                            trackId: track.id,
+                            celId: cel.id,
+                            origStart: cel.startFrame,
+                            origDuration: cel.duration,
+                            startX: e.clientX,
+                          };
+                        }}
+                        className="absolute inset-y-0 left-0 w-2 bg-white/10 hover:bg-[#ff2d6b] cursor-ew-resize transition-colors"
+                      />
+                      {/* Right Trim Handle */}
+                      <div
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          dragActionRef.current = {
+                            kind: 'cel-trim-end',
+                            trackId: track.id,
+                            celId: cel.id,
+                            origStart: cel.startFrame,
+                            origDuration: cel.duration,
+                            startX: e.clientX,
+                          };
+                        }}
+                        className="absolute inset-y-0 right-0 w-2 bg-white/10 hover:bg-[#ff2d6b] cursor-ew-resize transition-colors"
+                      />
                       <span
-                        className="absolute bottom-0 inset-x-0 h-1"
+                        className="absolute bottom-0 inset-x-0 h-[3px] pointer-events-none"
                         style={{ backgroundColor: track.color }}
                       />
                     </div>
@@ -529,7 +647,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 {track.audioClips.map((clip) => (
                   <div
                     key={clip.id}
-                    className="absolute top-1 bottom-1 rounded-md border border-emerald-400/50 bg-emerald-500/15 px-1 flex items-center gap-[2px] overflow-hidden"
+                    className="absolute top-1.5 bottom-1.5 rounded-md border border-emerald-400/50 bg-emerald-500/15 px-1 flex items-center gap-[2px] overflow-hidden"
                     style={{
                       left: clip.startFrame * FRAME_WIDTH + 1,
                       width: Math.max(FRAME_WIDTH, clip.durationFrames * FRAME_WIDTH - 2),
@@ -550,7 +668,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 {track.videoClips.map((clip) => (
                   <div
                     key={clip.id}
-                    className="absolute top-1 bottom-1 rounded-md border border-sky-400/50 bg-sky-500/20 px-2 flex items-center gap-1.5 overflow-hidden text-[10px] text-sky-100"
+                    className="absolute top-1.5 bottom-1.5 rounded-md border border-sky-400/50 bg-sky-500/20 px-2 flex items-center gap-1.5 overflow-hidden text-[10px] text-sky-100"
                     style={{
                       left: clip.startFrame * FRAME_WIDTH + 1,
                       width: Math.max(FRAME_WIDTH * 2, clip.durationFrames * FRAME_WIDTH - 2),
@@ -561,17 +679,27 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   </div>
                 ))}
 
-                {/* Keyframe Diamonds */}
+                {/* Draggable Keyframe Diamonds */}
                 {Array.from(new Set(track.keyframes.map((k) => k.frame))).map((kfFrame) => (
                   <button
                     key={kfFrame}
-                    onClick={(e) => {
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      dragActionRef.current = {
+                        kind: 'kf-move',
+                        trackId: track.id,
+                        origStart: kfFrame,
+                        origDuration: 1,
+                        startX: e.clientX,
+                      };
+                    }}
+                    onDoubleClick={(e) => {
                       e.stopPropagation();
                       onSelectTrack(track.id);
                       onSeekFrame(kfFrame);
                       onToggleCurveEditor();
                     }}
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 flex items-center justify-center text-[#fbbf24] hover:scale-125 transition-transform z-10"
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 flex items-center justify-center text-[#fbbf24] hover:scale-125 transition-transform cursor-ew-resize z-10"
                     style={{ left: kfFrame * FRAME_WIDTH }}
                     title={`Keyframe f${kfFrame}`}
                   >

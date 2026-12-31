@@ -634,3 +634,51 @@ export class UndoStack {
     this.redoItems = [];
   }
 }
+
+/**
+ * Smooths raw stylus input using exponential moving average (EMA) stabilization
+ * to eliminate hand jitter while preserving responsiveness.
+ */
+export function smoothStrokePoint(
+  prev: StrokePoint,
+  curr: StrokePoint,
+  smoothing = 0.28
+): StrokePoint {
+  const s = Math.max(0, Math.min(0.85, smoothing));
+  return {
+    x: prev.x * s + curr.x * (1 - s),
+    y: prev.y * s + curr.y * (1 - s),
+    pressure: prev.pressure * (s * 0.6) + curr.pressure * (1 - s * 0.6),
+    tiltX: curr.tiltX,
+    tiltY: curr.tiltY,
+    time: curr.time,
+  };
+}
+
+/**
+ * Shapes stylus pressure using a gamma curve (gamma < 1 boosts light touches, > 1 stiffens pen feel).
+ */
+export function applyPressureCurve(pressure: number, gamma = 0.85): number {
+  const clamped = Math.max(0, Math.min(1, pressure));
+  return Math.pow(clamped, Math.max(0.2, Math.min(3, gamma)));
+}
+
+/**
+ * Translates an HTMLCanvasElement's pixel contents by (dx, dy) cleanly.
+ */
+export function translateCanvasContent(
+  canvas: HTMLCanvasElement,
+  dx: number,
+  dy: number
+): void {
+  const tmp = document.createElement('canvas');
+  tmp.width = canvas.width;
+  tmp.height = canvas.height;
+  const tctx = tmp.getContext('2d');
+  const ctx = canvas.getContext('2d');
+  if (!tctx || !ctx) return;
+  tctx.drawImage(canvas, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(tmp, dx, dy);
+}
+
